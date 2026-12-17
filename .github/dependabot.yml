@@ -4,6 +4,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Only poetry.lock is updated; the ranges in pyproject.toml stay as they are.
+    versioning-strategy: lockfile-only
     groups:
       python:
         update-types:
