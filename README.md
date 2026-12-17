@@ -125,7 +125,7 @@ Provisioned automatically in the full stack, in the folder **Lido Keys Exporter*
   | All data source endpoints of one kind down for 2m | critical |
   | More than 10 request errors in 15 minutes per endpoint and reason (`rpc_error`; `range_limit` and `not_found` are handled, and `unreachable`, `http_error`, `syncing`, `lagging` are counted at every health check and covered by the endpoint rules) | warning |
 
-  Grafana does not expand environment variables in provisioned alert rules, so the Grafana entrypoint in `docker-compose.yml` renders `LKE_EXIT_RESPONSE_HOURS`, `LKE_EXIT_WARN_HOURS`, `LKE_EXIT_CRIT_HOURS` and `LKE_ENDPOINT_LAG` into a copy of the provisioning directory. No contact points or notification policies are provisioned; configure them in Grafana. The colour thresholds of the open exit requests table are fixed at 2h, 48h and 84h.
+  Grafana does not expand environment variables in provisioned alert rules, so the Grafana entrypoint in `docker-compose.yml` renders `LKE_EXIT_RESPONSE_HOURS`, `LKE_EXIT_WARN_HOURS`, `LKE_EXIT_CRIT_HOURS`, `LKE_ENDPOINT_LAG` and `LKE_EXIT_RUNBOOK_URL` into a copy of the provisioning directory. `LKE_EXIT_RUNBOOK_URL` is optional: when set (an `http://` or `https://` URL without whitespace, quotes, backslashes or braces), the three exit request rules and the triggered exit rule get it as their `runbook_url` annotation, which Grafana shows as a link on the alert and passes on in notifications; when unset, the annotation is left out. No contact points or notification policies are provisioned; configure them in Grafana. The colour thresholds of the open exit requests table are fixed at 2h, 48h and 84h.
 
 ### Alerts in another Grafana
 
@@ -133,6 +133,93 @@ Rules kept outside this repository should follow the same patterns:
 
 - Key set stale: guard the timestamp, `time() - (lido_keys_keyset_last_refresh_timestamp_seconds > 0) > 1800`, and alert on `lido_keys_keyset_loaded == 0` (for 10m) separately. Failing refreshes: `increase(lido_keys_keyset_refresh_errors_total[30m]) > 0`.
 - New deposits: base them on block time, not on counter increases, so restarts and counter offsets cannot fire them. Per key: `count by (set, module_id, operator_id) ((time() - lido_keys_deposit_timestamp_seconds) < 3600)` for initial deposits and the same with `lido_keys_topup_last_timestamp_seconds` for top-ups; per group: `sum by (set, kind) (lido_keys_deposit_events_24h) > 0`.
+
+## Running without an ejector
+
+Operators who sign exits through TEE signers or another manual flow may not run the validator ejector. Then nothing exits a validator automatically when Lido requests it, and this exporter can be the only signal for the request. A request that is missed until the exit deadline ends in an exit triggered by the protocol (EIP-7002) and the penalties of the staking module.
+
+### What the exporter still sees
+
+- Exit requests are matched by the configured `module_id` / `operator_id` of a Keys API source, not only by the loaded pubkeys, so a Keys API outage does not hide requests for those sources. Static pubkeys are matched by pubkey only.
+- After a restart, requests of the last `exit_lookback_days` (14) are found again. Keep it longer than the exit deadline.
+- A request is seen `confirmations` blocks after its block and exported after the validator has been looked up on the beacon chain, at most one epoch later.
+- The request stays open until the validator is exiting on the beacon chain. Signing the exit message does not close it; the exit has to be included.
+
+### Alerts that matter
+
+Route these to a channel that reaches someone at any time:
+
+| Rule | Why |
+| --- | --- |
+| Exit request not handled | First signal that a request is waiting for a manual exit |
+| Exit request overdue / near deadline | The request is still open; the second one is the last call |
+| Triggered exit for a monitored key | The deadline was missed, or somebody else exited the validator |
+| Exporter down, Exporter stalled, All data source endpoints of one kind down | While one of them fires, no exit request is detected. The exit request rules themselves stay silent without data |
+| Key set not loaded, Key set stale | Warnings by default. Treat them as critical for sets with static pubkeys or when sources were added to the config: keys that are not loaded are not monitored |
+
+Set `LKE_EXIT_RUNBOOK_URL` to the document that describes your manual exit flow, so the alert links to it.
+
+### Thresholds and the exit deadline
+
+The deadline is `exitDeadlineThreshold(operator_id)` of the staking module (seconds), counted from the time the exit request was delivered, or from the time the validator is allowed to exit if that is later. Read it from your module instead of relying on a number:
+
+```sh
+cast call <staking module address> "exitDeadlineThreshold(uint256)(uint256)" <operator_id>
+```
+
+In December 2026 it is 96 hours on the curated module and Simple DVT and 120 hours on the Community Staking Module. The defaults (2 / 48 / 84) are made for 96 hours.
+
+- `LKE_EXIT_RESPONSE_HOURS`: the time your normal manual flow needs. With an ejector 2 hours means "the ejector did not do it"; without one, use the time after which somebody should have acted, and keep it low enough that the first alert is not also the last.
+- `LKE_EXIT_WARN_HOURS`: an escalation in between, e.g. half of the deadline.
+- `LKE_EXIT_CRIT_HOURS`: the deadline minus the worst case of your flow (reaching the signers, signing, broadcasting, inclusion of the exit) and a margin. The default leaves 12 hours of a 96 hour deadline; for 120 hours, 108 keeps the same margin.
+
+The thresholds are rendered into the rules for all sets, so with operators in modules with different deadlines use the shortest one.
+
+### Dead man's switch
+
+"Exporter down" and "Exporter stalled" are evaluated by the same Prometheus and Grafana that scrape the exporter. If that stack, its host or the notification path is down, nothing fires. Without an ejector, add a check that does not depend on it. Neither is provisioned by this repository.
+
+**External heartbeat.** Add a rule that fires as long as everything works, and send its notifications to a watchdog outside of your infrastructure that alerts when they stop (healthchecks.io, Dead Man's Snitch, a heartbeat of your paging service):
+
+```yaml
+- uid: lke-heartbeat
+  title: Heartbeat
+  condition: C
+  data:
+    - refId: A
+      relativeTimeRange: { from: 600, to: 0 }
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: lido_keys_up == 1 and on() (time() - lido_keys_last_processed_block_timestamp) < 300
+        instant: true
+        range: false
+    - refId: B
+      datasourceUid: __expr__
+      model: { refId: B, type: reduce, expression: A, reducer: last }
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: B
+        conditions:
+          - evaluator: { type: gt, params: [0.5] }
+  noDataState: OK
+  execErrState: OK
+  for: 0s
+  labels:
+    heartbeat: "true"
+  annotations:
+    summary: "lido-keys-exporter is up and processing blocks"
+```
+
+- The expression is true only while the exporter is healthy and processing blocks, so the heartbeat stops when the exporter, Prometheus, Grafana or the notification path fails. A plain `vector(1)` would only cover Grafana and the notification path.
+- Route it with a notification policy that matches `heartbeat = true` to a contact point of its own (e.g. a webhook to the ping URL of the watchdog) with a short repeat interval such as 5 minutes, and disable resolved messages on that contact point: a resolved notification would count as a ping.
+- Let the watchdog alert after a few missed pings (e.g. 15 minutes) through a channel that does not depend on the same host.
+- Keep the rule out of the policies of the real alerts, so it does not page.
+
+**Second instance.** Alternatively scrape the exporter from a second Prometheus and Grafana on another host with the same rules. That covers the monitoring stack and its host, but not the exporter and its nodes; for those run a second exporter with its own endpoints as well. Both instances then alert for the same request, which is the point.
 
 ## Upgrading from 0.1.1
 

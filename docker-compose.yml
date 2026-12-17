@@ -19,7 +19,8 @@ services:
     image: grafana/grafana:11.6.5
     restart: unless-stopped
     # Grafana does not expand environment variables inside provisioned alert rules, so the
-    # exit request and endpoint lag thresholds are rendered into a copy of the provisioning directory.
+    # exit request and endpoint lag thresholds and the optional runbook URL are rendered into a copy
+    # of the provisioning directory.
     entrypoint:
       - /bin/sh
       - -ec
@@ -27,10 +28,22 @@ services:
         for v in "$$LKE_EXIT_RESPONSE_HOURS" "$$LKE_EXIT_WARN_HOURS" "$$LKE_EXIT_CRIT_HOURS" "$$LKE_ENDPOINT_LAG"; do
           case "$$v" in ''|*[!0-9.]*) echo "LKE_EXIT_RESPONSE_HOURS/LKE_EXIT_WARN_HOURS/LKE_EXIT_CRIT_HOURS/LKE_ENDPOINT_LAG must be numbers" >&2; exit 1;; esac
         done
+        case "$$LKE_EXIT_RUNBOOK_URL" in
+          '') ;;
+          *[[:space:]\"\'\\{}]*) echo "LKE_EXIT_RUNBOOK_URL must not contain whitespace, quotes, backslashes or braces" >&2; exit 1;;
+          http://?*|https://?*) ;;
+          *) echo "LKE_EXIT_RUNBOOK_URL must start with http:// or https://" >&2; exit 1;;
+        esac
         rm -rf /tmp/provisioning
         cp -r /etc/grafana/provisioning /tmp/provisioning
         mkdir -p /tmp/provisioning/plugins
         sed -i "s/[$$]{LKE_EXIT_RESPONSE_HOURS}/$$LKE_EXIT_RESPONSE_HOURS/g; s/[$$]{LKE_EXIT_WARN_HOURS}/$$LKE_EXIT_WARN_HOURS/g; s/[$$]{LKE_EXIT_CRIT_HOURS}/$$LKE_EXIT_CRIT_HOURS/g; s/[$$]{LKE_ENDPOINT_LAG}/$$LKE_ENDPOINT_LAG/g" /tmp/provisioning/alerting/*.yml
+        if [ -n "$$LKE_EXIT_RUNBOOK_URL" ]; then
+          runbook=$$(printf '%s' "$$LKE_EXIT_RUNBOOK_URL" | sed 's/[&|]/\\&/g')
+          sed -i "s|[$$]{LKE_EXIT_RUNBOOK_URL}|$$runbook|g" /tmp/provisioning/alerting/*.yml
+        else
+          sed -i '/[$$]{LKE_EXIT_RUNBOOK_URL}/d' /tmp/provisioning/alerting/*.yml
+        fi
         exec /run.sh
     environment:
       GF_PATHS_PROVISIONING: /tmp/provisioning
@@ -40,6 +53,7 @@ services:
       LKE_EXIT_WARN_HOURS: ${LKE_EXIT_WARN_HOURS:-48}
       LKE_EXIT_CRIT_HOURS: ${LKE_EXIT_CRIT_HOURS:-84}
       LKE_ENDPOINT_LAG: ${LKE_ENDPOINT_LAG:-5}
+      LKE_EXIT_RUNBOOK_URL: ${LKE_EXIT_RUNBOOK_URL:-}
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro

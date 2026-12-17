@@ -1,6 +1,7 @@
 # Grafana 11 alert rule provisioning. The ${LKE_*} placeholders (LKE_EXIT_RESPONSE_HOURS,
-# LKE_EXIT_WARN_HOURS, LKE_EXIT_CRIT_HOURS, LKE_ENDPOINT_LAG) are replaced by the grafana
-# entrypoint in docker-compose.yml (Grafana itself does not expand them here).
+# LKE_EXIT_WARN_HOURS, LKE_EXIT_CRIT_HOURS, LKE_ENDPOINT_LAG, LKE_EXIT_RUNBOOK_URL) are replaced
+# by the grafana entrypoint in docker-compose.yml (Grafana itself does not expand them here).
+# The runbook_url lines are removed when LKE_EXIT_RUNBOOK_URL is not set.
 # No contact points or notification policies are provisioned; configure them in Grafana.
 apiVersion: 1
 
@@ -73,6 +74,7 @@ groups:
         annotations:
           summary: "Exit request not handled after ${LKE_EXIT_RESPONSE_HOURS}h (set {{ $labels.set }}, module {{ $labels.module_id }})"
           description: "Validator {{ $labels.pubkey }} (index {{ $labels.validator_index }}) in set {{ $labels.set }} (module {{ $labels.module_id }}) was requested to exit {{ humanizeDuration $values.B.Value }} ago and is not exiting yet."
+          runbook_url: "${LKE_EXIT_RUNBOOK_URL}"
 
       - uid: lke-exit-request-overdue
         title: Exit request overdue
@@ -105,6 +107,7 @@ groups:
         annotations:
           summary: "Exit request open for more than ${LKE_EXIT_WARN_HOURS}h (set {{ $labels.set }})"
           description: "Validator {{ $labels.pubkey }} (index {{ $labels.validator_index }}) in set {{ $labels.set }} (module {{ $labels.module_id }}) was requested to exit {{ humanizeDuration $values.B.Value }} ago and is not exiting yet."
+          runbook_url: "${LKE_EXIT_RUNBOOK_URL}"
 
       - uid: lke-exit-request-deadline
         title: Exit request near deadline
@@ -137,6 +140,7 @@ groups:
         annotations:
           summary: "Exit request open for more than ${LKE_EXIT_CRIT_HOURS}h (set {{ $labels.set }})"
           description: "Validator {{ $labels.pubkey }} (index {{ $labels.validator_index }}) in set {{ $labels.set }} (module {{ $labels.module_id }}) was requested to exit {{ humanizeDuration $values.B.Value }} ago and is still not exiting. Exit it now."
+          runbook_url: "${LKE_EXIT_RUNBOOK_URL}"
 
       - uid: lke-triggered-unexpected-source
         title: Triggered withdrawal from unexpected source
@@ -202,6 +206,7 @@ groups:
         annotations:
           summary: "EIP-7002 triggered exit for {{ $labels.pubkey }} (set {{ $labels.set }})"
           description: "Validator {{ $labels.pubkey }} (index {{ $labels.validator_index }}) in set {{ $labels.set }} got an EIP-7002 exit request from {{ $labels.source }} {{ humanizeDuration $values.B.Value }} ago."
+          runbook_url: "${LKE_EXIT_RUNBOOK_URL}"
 
       - uid: lke-app-stalled
         title: Exporter stalled
