@@ -221,6 +221,12 @@ The thresholds are rendered into the rules for all sets, so with operators in mo
 
 **Second instance.** Alternatively scrape the exporter from a second Prometheus and Grafana on another host with the same rules. That covers the monitoring stack and its host, but not the exporter and its nodes; for those run a second exporter with its own endpoints as well. Both instances then alert for the same request, which is the point.
 
+## Upgrading from 0.1.2
+
+- The exporter itself is unchanged; no state migration and no metric changes.
+- The alert rules have a `runbook_url` annotation with the placeholder `${LKE_EXIT_RUNBOOK_URL}` on the exit request and triggered exit rules. Update `docker-compose.yml` together with `grafana/provisioning/alerting`: the new Grafana entrypoint fills in the placeholder or removes the annotation when `LKE_EXIT_RUNBOOK_URL` is not set. With the old entrypoint the placeholder would stay in the alerts as it is.
+- The image is based on Python 3.15, installs its dependencies from `poetry.lock` and the Debian security updates at build time, and no longer contains `pip`.
+
 ## Upgrading from 0.1.1
 
 - The `deposits` and `triggered` tables get the columns `set_name`, `origin`, `module_id` and `operator_id` on start. Rows stored by older versions get them once their key is in the key set; until then they are attributed through the current key set as before.
