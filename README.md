@@ -225,7 +225,7 @@ The thresholds are rendered into the rules for all sets, so with operators in mo
 
 - The exporter itself is unchanged; no state migration and no metric changes.
 - The alert rules have a `runbook_url` annotation with the placeholder `${LKE_EXIT_RUNBOOK_URL}` on the exit request and triggered exit rules. Update `docker-compose.yml` together with `grafana/provisioning/alerting`: the new Grafana entrypoint fills in the placeholder or removes the annotation when `LKE_EXIT_RUNBOOK_URL` is not set. With the old entrypoint the placeholder would stay in the alerts as it is.
-- The image installs its dependencies from `poetry.lock` and the Debian security updates at build time.
+- The image is based on Python 3.15, installs its dependencies from `poetry.lock` and the Debian security updates at build time, and no longer contains `pip`.
 
 ## Upgrading from 0.1.1
 
