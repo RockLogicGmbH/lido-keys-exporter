@@ -238,9 +238,25 @@ The thresholds are rendered into the rules for all sets, so with operators in mo
 
 Images are built by `.github/workflows/docker.yml` and pushed to GHCR. Pushes to branches do not build images.
 
-1. Bump `version` in `pyproject.toml` and merge to `main`.
-2. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow fails if the tag does not match the version in `pyproject.toml`. It publishes `X.Y.Z`, `X.Y`, `X` (not for `0.x`) and `latest`.
+1. Bump `version` in `pyproject.toml` in a pull request. Its checks (see below) show whether the release would pass; fix or accept findings before merging to `main`.
+2. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow fails if the tag does not match the version in `pyproject.toml`. It runs the checks again, scans the built image and only then publishes `X.Y.Z`, `X.Y`, `X` (not for `0.x`) and `latest`.
 3. For an edge build from `main`, run the workflow manually (workflow_dispatch) on `main`. It publishes `edge` and `sha-<commit>`. Manual runs on other branches are rejected.
+
+### Checks
+
+`.github/workflows/tests.yml` runs on every pull request, on `main`, every Monday and before each image build:
+
+| Job | What it does | Fails on |
+| --- | --- | --- |
+| `tests` | `poetry install` from the lock and `pytest` | A failing test, or a `poetry.lock` that does not match `pyproject.toml` |
+| `dependency audit` | `pip-audit` on the runtime dependencies in `poetry.lock` | Any known vulnerability |
+| `image scan` | Builds the image and scans it with Trivy (Debian packages and Python packages) | High or critical vulnerabilities that have a fix |
+
+`tests` is required to merge into `main`. The other two do not block a merge, so a new advisory does not hold up unrelated pull requests, but an image is not published while one of them fails.
+
+- The image installs its dependencies from `poetry.lock` and the Debian security updates at build time, so a dependency fix is a lock update (`poetry update <package>`) and an OS fix is usually a rebuild.
+- Dependabot opens pull requests for the Python dependencies, the base image and the GitHub Actions (`.github/dependabot.yml`). The actions of the test and release workflows are pinned to commits.
+- A finding that cannot be fixed yet is accepted explicitly: for the image scan in `.trivyignore` (with a reason and an expiry date), for the audit with `--ignore-vuln <ID>` in `tests.yml`.
 
 ## Design notes
 

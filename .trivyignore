@@ -1,0 +1,5 @@
+# Findings of the image scan (tests.yml, docker.yml) that are accepted for now.
+# One ID per line with the reason above it and an expiry date, so it is looked at again:
+#
+#   # not reachable: the exporter does not use QUIC
+#   CVE-0000-00000 exp:2027-01-31
