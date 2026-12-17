@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM python:3.12-slim AS builder
+FROM python:3.15-slim AS builder
 
 ARG POETRY_VERSION=2.1.3
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 POETRY_NO_INTERACTION=1
@@ -18,7 +18,7 @@ RUN /opt/poetry/bin/poetry check --lock \
 COPY src ./src
 RUN pip install --no-deps .
 
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ARG VERSION=dev
 ARG REVISION=unknown
